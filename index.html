@@ -68,9 +68,10 @@ h2{font-size:17px;margin:0 0 8px}
     <div class="price" id="rPrice"></div>
     <div class="ean" id="rEan"></div>
     <div id="rExtra" class="muted"></div>
+    <button class="btn small sec" id="editBtn" style="display:none;margin-top:8px">✎ Preis ändern</button>
     <div id="rAdd" style="display:none;margin-top:10px">
       <input type="text" id="newName" placeholder="Artikelname">
-      <div class="row" style="margin-top:8px"><input type="number" id="newPrice" placeholder="Preis €" step="0.01" inputmode="decimal"><button class="btn small" id="saveNew">Speichern</button></div>
+      <div class="row" style="margin-top:8px"><input type="text" id="newPrice" placeholder="Preis €, z. B. 1,95" inputmode="decimal"><button class="btn small" id="saveNew">Speichern</button></div>
     </div>
     <button class="btn" id="toCart">Zur Liste hinzufügen</button>
   </div>
@@ -99,6 +100,8 @@ h2{font-size:17px;margin:0 0 8px}
       <label class="muted">Barcode / EAN<select id="mEan"></select></label>
       <label class="muted">Name<select id="mName"></select></label>
       <label class="muted">Preis<select id="mPrice"></select></label>
+      <div class="muted" style="margin-top:10px">Vorschau (erste Zeilen):</div>
+      <ul class="list" id="preview"></ul>
       <label class="muted"><input type="checkbox" id="mReplace" checked> Alte Preisliste ersetzen</label>
       <button class="btn" id="doImport">Importieren</button>
     </div>
@@ -136,13 +139,17 @@ function lookup(raw){
   const hit=db[ean]; current={ean,name:hit?.name||'',price:hit?.price??null};
   const r=$('result'); r.style.display='block'; r.classList.toggle('miss',!hit);
   $('rEan').textContent=ean;
-  $('rName').textContent=hit?hit.name:'Nicht in der Preisliste';
-  $('rPrice').textContent=hit?eur(hit.price):'Kein Preis gefunden';
-  $('rExtra').textContent=hit?'':'Du kannst den Artikel hier selbst anlegen:';
-  $('rAdd').style.display=hit?'none':'block'; $('newName').value='';$('newPrice').value='';
+  const hasPrice=hit&&hit.price!=null;
+  r.classList.toggle('miss',!hasPrice);
+  $('rName').textContent=hit?(hit.name||'Ohne Name'):'Nicht in der Preisliste';
+  $('rPrice').textContent=hasPrice?eur(hit.price):'Noch kein Preis';
+  $('rExtra').textContent=!hit?'Du kannst den Artikel hier selbst anlegen:':(!hasPrice?'Trag den Preis hier ein, dann ist er gespeichert:':'');
+  $('rAdd').style.display=hasPrice?'none':'block'; $('editBtn').style.display=hasPrice?'inline-block':'none';
+  $('newName').value=hit?.name||'';$('newPrice').value=hasPrice?String(hit.price).replace('.',','):'';
   if(navigator.vibrate)navigator.vibrate(60);
   r.scrollIntoView({behavior:'smooth',block:'nearest'});
 }
+$('editBtn').onclick=()=>{$('rAdd').style.display='block';$('editBtn').style.display='none';$('newPrice').focus()};
 $('saveNew').onclick=()=>{const p=parsePrice($('newPrice').value);db[current.ean]={name:$('newName').value.trim()||'Ohne Name',price:p};save();lookup(current.ean)};
 $('toCart').onclick=()=>{if(!current)return;const it=cart.find(c=>c.ean===current.ean);if(it)it.qty++;else cart.push({...current,qty:1});save();$('toCart').textContent='✓ Hinzugefügt';setTimeout(()=>$('toCart').textContent='Zur Liste hinzufügen',1000)};
 $('manualGo').onclick=()=>lookup($('manual').value);
@@ -194,9 +201,18 @@ $('file').onchange=async e=>{
   headers=all[hi].map((h,i)=>String(h).trim()||('Spalte '+(i+1))); rows=all.slice(hi+1);
   const opts=headers.map((h,i)=>`<option value="${i}">${h.replace(/</g,'&lt;')}</option>`).join('');
   ['mEan','mName','mPrice'].forEach(id=>$(id).innerHTML=opts);
-  $('mEan').value=guess(headers,['ean','gtin','barcode','strichcode','upc','code']);
-  $('mName').value=guess(headers,['bezeichnung','artikelname','name','artikel','produkt','beschreibung','text']);
-  $('mPrice').value=guess(headers,['vk','verkaufspreis','preis','price','ek','betrag']);
+  const sample=rows.slice(0,300), nCols=headers.length;
+  const stat=i=>{let num=0,dec=0,ean=0,txt=0;sample.forEach(r=>{const v=r[i];const sv=String(v??'').trim();if(!sv)return;const d=sv.replace(/\D/g,'');
+    if(/^\d{8,14}$/.test(typeof v==='number'?v.toFixed(0):sv.replace(/\s/g,'')))ean++;
+    else{const p=parsePrice(v);if(p!=null&&p>0&&p<10000&&/^[€\s]*\d{1,5}([.,]\d{1,2})?[\s€]*$/.test(typeof v==='number'?String(v):sv)){num++;if(typeof v==='number'?!Number.isInteger(v):/[.,]\d{1,2}/.test(sv))dec++}else if(/[a-zäöü]/i.test(sv))txt++}});return{num,dec,ean,txt}};
+  const st=headers.map((_,i)=>stat(i));
+  const hdr=i=>String(headers[i]).toLowerCase();
+  const best=(score)=>{let bi=0,bs=-1e9;for(let i=0;i<nCols;i++){const v=score(i);if(v>bs){bs=v;bi=i}}return bi};
+  const iE=best(i=>st[i].ean*3+(/ean|gtin|barcode|strichcode/.test(hdr(i))?50:0));
+  const iN=best(i=>i===iE?-1e9:st[i].txt+(/bezeichnung|name|artikel(?!nr|nummer)|produkt|beschreibung/.test(hdr(i))?50:0));
+  const iP=best(i=>i===iE||i===iN?-1e9:st[i].num*2+st[i].dec*3+(/vk|verkauf|preis|price|uvp|eur|€/.test(hdr(i))?20:0)+(/manuell/.test(hdr(i))?-10:0));
+  $('mEan').value=iE;$('mName').value=iN;$('mPrice').value=iP;
+  ['mEan','mName','mPrice'].forEach(id=>$(id).onchange=preview);preview();
   $('mapBox').style.display='block';
 };
 $('doImport').onclick=()=>{
@@ -207,6 +223,12 @@ $('doImport').onclick=()=>{
   save(); $('mapBox').style.display='none'; $('file').value='';
   $('importMsg').textContent=`✓ ${ok} Artikel importiert`+(skip?`, ${skip} Zeilen ohne gültigen Barcode übersprungen`:'');
 };
+function preview(){
+  const [ie,in_,ip]=['mEan','mName','mPrice'].map(id=>+$(id).value);const ul=$('preview');ul.innerHTML='';
+  const withPrice=rows.filter(r=>parsePrice(r[ip])!=null).length;
+  rows.slice(0,4).forEach(r=>{let raw=r[ie];if(typeof raw==='number')raw=raw.toFixed(0);const li=document.createElement('li');li.innerHTML='<div><div class="n"></div><div class="e"></div></div><div class="p"></div>';li.querySelector('.n').textContent=String(r[in_]??'');li.querySelector('.e').textContent=norm(raw);li.querySelector('.p').textContent=eur(parsePrice(r[ip]));ul.appendChild(li)});
+  const li=document.createElement('li');li.className='muted';li.textContent=withPrice+' von '+rows.length+' Zeilen haben einen Preis in dieser Spalte';ul.appendChild(li);
+}
 function doSearch(){
   const q=$('search').value.trim().toLowerCase(); const ul=$('searchList'); ul.innerHTML='';
   if(!q)return;
