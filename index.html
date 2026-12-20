@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#16302D">
+<title>Drogerie Scan</title>
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<style>
+:root{--dark:#16302D;--accent:#E07A3F;--bg:#F4F6F5;--card:#fff;--muted:#5E7E79;--line:#DDE3E1}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--dark);padding-bottom:env(safe-area-inset-bottom)}
+header{background:var(--dark);color:#fff;padding:14px 16px;padding-top:calc(14px + env(safe-area-inset-top));display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;z-index:5}
+header h1{margin:0;font-size:19px}
+header small{opacity:.75;font-size:12px}
+nav{display:flex;gap:6px;padding:10px 12px;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:56px;z-index:4}
+nav button{flex:1;padding:10px 4px;border:0;border-radius:10px;background:var(--bg);font-size:14px;font-weight:600;color:var(--dark)}
+nav button.on{background:var(--dark);color:#fff}
+main{padding:12px;max-width:640px;margin:0 auto}
+section{display:none}section.on{display:block}
+.card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+#reader{width:100%;border-radius:12px;overflow:hidden;background:#000;min-height:40px}
+#reader video{border-radius:12px}
+.btn{display:block;width:100%;padding:14px;border:0;border-radius:12px;font-size:16px;font-weight:700;background:var(--accent);color:#fff;margin-top:10px}
+.btn.sec{background:var(--bg);color:var(--dark)}
+.btn.small{display:inline-block;width:auto;padding:8px 12px;font-size:14px;margin:0}
+.row{display:flex;gap:8px;align-items:center}
+input[type=text],input[type=number],input[type=search]{width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;font-size:16px}
+#result{display:none}
+#result .price{font-size:44px;font-weight:800;color:var(--accent);margin:4px 0}
+#result .name{font-size:18px;font-weight:600}
+#result .ean{color:var(--muted);font-size:13px;font-family:ui-monospace,monospace}
+#result.miss .price{color:var(--muted);font-size:22px}
+.list{list-style:none;margin:0;padding:0}
+.list li{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);align-items:center}
+.list li:last-child{border:0}
+.list .n{font-weight:600}.list .e{font-size:12px;color:var(--muted);font-family:ui-monospace,monospace}
+.list .p{font-weight:700;white-space:nowrap}
+.qty{display:flex;align-items:center;gap:6px}
+.qty button{width:30px;height:30px;border-radius:8px;border:0;background:var(--bg);font-size:18px;font-weight:700}
+.total{display:flex;justify-content:space-between;font-size:20px;font-weight:800;padding-top:10px}
+.muted{color:var(--muted);font-size:14px}
+.ok{color:#2F6B64;font-weight:600}
+label.file{display:block;text-align:center;padding:14px;border:2px dashed var(--line);border-radius:12px;font-weight:600;cursor:pointer}
+label.file input{display:none}
+select{padding:10px;border-radius:10px;border:1px solid var(--line);font-size:15px;width:100%;margin-top:4px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+h2{font-size:17px;margin:0 0 8px}
+</style>
+</head>
+<body>
+<header><div><h1>Drogerie Scan</h1><small id="status">0 Artikel in der Preisliste</small></div></header>
+<nav>
+  <button data-tab="scan" class="on">Scannen</button>
+  <button data-tab="cart">Liste <span id="cartCount"></span></button>
+  <button data-tab="data">Preisliste</button>
+</nav>
+<main>
+<section id="scan" class="on">
+  <div class="card">
+    <div id="reader"></div>
+    <button class="btn" id="camBtn">Kamera starten</button>
+  </div>
+  <div class="card" id="result">
+    <div class="name" id="rName"></div>
+    <div class="price" id="rPrice"></div>
+    <div class="ean" id="rEan"></div>
+    <div id="rExtra" class="muted"></div>
+    <div id="rAdd" style="display:none;margin-top:10px">
+      <input type="text" id="newName" placeholder="Artikelname">
+      <div class="row" style="margin-top:8px"><input type="number" id="newPrice" placeholder="Preis €" step="0.01" inputmode="decimal"><button class="btn small" id="saveNew">Speichern</button></div>
+    </div>
+    <button class="btn" id="toCart">Zur Liste hinzufügen</button>
+  </div>
+  <div class="card">
+    <h2>Barcode eintippen</h2>
+    <div class="row"><input type="text" id="manual" inputmode="numeric" placeholder="z. B. 4058172123456"><button class="btn small" id="manualGo">Suchen</button></div>
+  </div>
+</section>
+
+<section id="cart">
+  <div class="card">
+    <h2>Gescannte Artikel</h2>
+    <ul class="list" id="cartList"></ul>
+    <div class="total"><span>Summe</span><span id="cartTotal">0,00 €</span></div>
+    <div class="grid2"><button class="btn sec" id="exportCart">Als CSV speichern</button><button class="btn sec" id="clearCart">Liste leeren</button></div>
+  </div>
+</section>
+
+<section id="data">
+  <div class="card">
+    <h2>Preisliste importieren</h2>
+    <p class="muted">Excel (.xlsx) oder CSV aus „Ready to Order“. Die Spalten für Barcode, Name und Preis werden automatisch erkannt, du kannst sie unten aber ändern.</p>
+    <label class="file">Datei auswählen<input type="file" id="file" accept=".csv,.xlsx,.xls,.txt"></label>
+    <div id="mapBox" style="display:none;margin-top:12px">
+      <div class="muted">Spalten zuordnen:</div>
+      <label class="muted">Barcode / EAN<select id="mEan"></select></label>
+      <label class="muted">Name<select id="mName"></select></label>
+      <label class="muted">Preis<select id="mPrice"></select></label>
+      <label class="muted"><input type="checkbox" id="mReplace" checked> Alte Preisliste ersetzen</label>
+      <button class="btn" id="doImport">Importieren</button>
+    </div>
+    <div id="importMsg" class="ok" style="margin-top:8px"></div>
+  </div>
+  <div class="card">
+    <h2>Preisliste durchsuchen</h2>
+    <input type="search" id="search" placeholder="Name oder Barcode">
+    <ul class="list" id="searchList"></ul>
+  </div>
+  <div class="card">
+    <div class="grid2"><button class="btn sec" id="exportDb">Preisliste sichern</button><button class="btn sec" id="clearDb">Preisliste löschen</button></div>
+  </div>
+</section>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+const LS={get:(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+let db=LS.get('ds_db',{});      // ean -> {name, price}
+let cart=LS.get('ds_cart',[]);  // [{ean,name,price,qty}]
+let current=null, scanner=null, scanning=false, lastCode='', lastTime=0, rows=[], headers=[];
+
+const eur=v=>v==null||isNaN(v)?'–':v.toLocaleString('de-AT',{style:'currency',currency:'EUR'});
+const norm=c=>String(c??'').replace(/\D/g,'').replace(/^0+(?=\d{8,})/,'');
+const parsePrice=v=>{if(typeof v==='number')return v;let s=String(v??'').replace(/[€\s]/g,'');if(!s)return null;if(s.includes(',')&&s.includes('.'))s=s.lastIndexOf(',')>s.lastIndexOf('.')?s.replace(/\./g,'').replace(',','.'):s.replace(/,/g,'');else s=s.replace(',','.');const n=parseFloat(s);return isNaN(n)?null:n};
+function save(){LS.set('ds_db',db);LS.set('ds_cart',cart);render()}
+
+// Tabs
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===b.dataset.tab));if(b.dataset.tab!=='scan')stopCam()});
+
+// Lookup
+function lookup(raw){
+  const ean=norm(raw); if(!ean)return;
+  const hit=db[ean]; current={ean,name:hit?.name||'',price:hit?.price??null};
+  const r=$('result'); r.style.display='block'; r.classList.toggle('miss',!hit);
+  $('rEan').textContent=ean;
+  $('rName').textContent=hit?hit.name:'Nicht in der Preisliste';
+  $('rPrice').textContent=hit?eur(hit.price):'Kein Preis gefunden';
+  $('rExtra').textContent=hit?'':'Du kannst den Artikel hier selbst anlegen:';
+  $('rAdd').style.display=hit?'none':'block'; $('newName').value='';$('newPrice').value='';
+  if(navigator.vibrate)navigator.vibrate(60);
+  r.scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+$('saveNew').onclick=()=>{const p=parsePrice($('newPrice').value);db[current.ean]={name:$('newName').value.trim()||'Ohne Name',price:p};save();lookup(current.ean)};
+$('toCart').onclick=()=>{if(!current)return;const it=cart.find(c=>c.ean===current.ean);if(it)it.qty++;else cart.push({...current,qty:1});save();$('toCart').textContent='✓ Hinzugefügt';setTimeout(()=>$('toCart').textContent='Zur Liste hinzufügen',1000)};
+$('manualGo').onclick=()=>lookup($('manual').value);
+$('manual').onkeydown=e=>{if(e.key==='Enter')lookup($('manual').value)};
+
+// Camera
+async function startCam(){
+  if(!window.Html5Qrcode){alert('Scanner konnte nicht geladen werden. Bitte Internetverbindung prüfen.');return}
+  const F=Html5QrcodeSupportedFormats;
+  scanner=scanner||new Html5Qrcode('reader',{formatsToSupport:[F.EAN_13,F.EAN_8,F.UPC_A,F.UPC_E,F.CODE_128,F.CODE_39,F.ITF],experimentalFeatures:{useBarCodeDetectorIfSupported:true},verbose:false});
+  try{
+    await scanner.start({facingMode:'environment'},{fps:12,qrbox:(w,h)=>({width:Math.min(w*0.9,340),height:Math.min(h*0.45,160)})},code=>{
+      const now=Date.now(); if(code===lastCode&&now-lastTime<2500)return; lastCode=code;lastTime=now; lookup(code);
+    },()=>{});
+    scanning=true;$('camBtn').textContent='Kamera stoppen';$('camBtn').classList.add('sec');
+  }catch(e){alert('Kamera nicht verfügbar: '+e+'\nTipp: Seite über https öffnen und Kamerazugriff erlauben.')}
+}
+async function stopCam(){if(scanner&&scanning){try{await scanner.stop()}catch(e){}}scanning=false;$('camBtn').textContent='Kamera starten';$('camBtn').classList.remove('sec')}
+$('camBtn').onclick=()=>scanning?stopCam():startCam();
+
+// Cart
+function render(){
+  const n=Object.keys(db).length; $('status').textContent=n+' Artikel in der Preisliste';
+  const q=cart.reduce((a,c)=>a+c.qty,0); $('cartCount').textContent=q?'('+q+')':'';
+  $('cartList').innerHTML=cart.length?'':'<li class="muted">Noch nichts gescannt.</li>';
+  let sum=0;
+  cart.forEach((c,i)=>{const p=db[c.ean]?.price??c.price;if(p!=null)sum+=p*c.qty;
+    const li=document.createElement('li');
+    li.innerHTML=`<div><div class="n"></div><div class="e">${c.ean}</div></div><div style="text-align:right"><div class="p">${eur(p==null?null:p*c.qty)}</div><div class="qty"><button data-a="-">−</button><span>${c.qty}</span><button data-a="+">+</button></div></div>`;
+    li.querySelector('.n').textContent=db[c.ean]?.name||c.name||'Unbekannt';
+    li.querySelectorAll('button').forEach(b=>b.onclick=()=>{c.qty+=b.dataset.a==='+'?1:-1;if(c.qty<=0)cart.splice(i,1);save()});
+    $('cartList').appendChild(li)});
+  $('cartTotal').textContent=eur(sum);
+  doSearch();
+}
+const csvCell=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
+function download(name,text){const b=new Blob(['\ufeff'+text],{type:'text/csv;charset=utf-8'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
+$('exportCart').onclick=()=>download('Scanliste.csv',['Barcode;Name;Menge;Einzelpreis;Gesamt',...cart.map(c=>{const p=db[c.ean]?.price??c.price;return [csvCell(c.ean),csvCell(db[c.ean]?.name||c.name),c.qty,p==null?'':p.toFixed(2).replace('.',','),p==null?'':(p*c.qty).toFixed(2).replace('.',',')].join(';')})].join('\n'));
+$('clearCart').onclick=()=>{if(confirm('Liste wirklich leeren?')){cart=[];save()}};
+
+// Import
+const guess=(hs,words)=>{for(const w of words){const i=hs.findIndex(h=>{h=String(h).toLowerCase();return h.includes(w)&&!/(nr|nummer|no\.?)$/.test(h)||h===w});if(i>=0)return i}return 0};
+$('file').onchange=async e=>{
+  const f=e.target.files[0]; if(!f)return; $('importMsg').textContent='';
+  const buf=await f.arrayBuffer();
+  let wb; try{wb=/\.(csv|txt)$/i.test(f.name)?XLSX.read(new TextDecoder('utf-8').decode(buf),{type:'string',raw:true}):XLSX.read(buf,{type:'array'})}catch(err){alert('Datei konnte nicht gelesen werden: '+err);return}
+  const sh=wb.Sheets[wb.SheetNames[0]]; const all=XLSX.utils.sheet_to_json(sh,{header:1,raw:true,defval:''}).filter(r=>r.some(c=>String(c).trim()!==''));
+  let hi=all.findIndex(r=>r.some(c=>/ean|gtin|barcode|strichcode|preis|price|bezeichnung/i.test(String(c)))); if(hi<0)hi=0;
+  headers=all[hi].map((h,i)=>String(h).trim()||('Spalte '+(i+1))); rows=all.slice(hi+1);
+  const opts=headers.map((h,i)=>`<option value="${i}">${h.replace(/</g,'&lt;')}</option>`).join('');
+  ['mEan','mName','mPrice'].forEach(id=>$(id).innerHTML=opts);
+  $('mEan').value=guess(headers,['ean','gtin','barcode','strichcode','upc','code']);
+  $('mName').value=guess(headers,['bezeichnung','artikelname','name','artikel','produkt','beschreibung','text']);
+  $('mPrice').value=guess(headers,['vk','verkaufspreis','preis','price','ek','betrag']);
+  $('mapBox').style.display='block';
+};
+$('doImport').onclick=()=>{
+  const [ie,in_,ip]=['mEan','mName','mPrice'].map(id=>+$(id).value);
+  if($('mReplace').checked)db={};
+  let ok=0,skip=0;
+  rows.forEach(r=>{let raw=r[ie];if(typeof raw==='number')raw=raw.toFixed(0);const ean=norm(raw);if(ean.length<6){skip++;return}db[ean]={name:String(r[in_]??'').trim(),price:parsePrice(r[ip])};ok++});
+  save(); $('mapBox').style.display='none'; $('file').value='';
+  $('importMsg').textContent=`✓ ${ok} Artikel importiert`+(skip?`, ${skip} Zeilen ohne gültigen Barcode übersprungen`:'');
+};
+function doSearch(){
+  const q=$('search').value.trim().toLowerCase(); const ul=$('searchList'); ul.innerHTML='';
+  if(!q)return;
+  Object.entries(db).filter(([e,v])=>e.includes(q)||(v.name||'').toLowerCase().includes(q)).slice(0,50).forEach(([e,v])=>{
+    const li=document.createElement('li');li.innerHTML=`<div><div class="n"></div><div class="e">${e}</div></div><div class="p">${eur(v.price)}</div>`;li.querySelector('.n').textContent=v.name;ul.appendChild(li)});
+}
+$('search').oninput=doSearch;
+$('exportDb').onclick=()=>download('Preisliste.csv',['Barcode;Name;Preis',...Object.entries(db).map(([e,v])=>[csvCell(e),csvCell(v.name),v.price==null?'':v.price.toFixed(2).replace('.',',')].join(';'))].join('\n'));
+$('clearDb').onclick=()=>{if(confirm('Ganze Preisliste löschen?')){db={};save()}};
+render();
+</script>
+</body>
+</html>
